@@ -1,0 +1,90 @@
+services:
+  # --- PostgreSQL 16 ---
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  # --- Neo4j 5.20 ---
+  neo4j:
+    image: neo4j:5.20
+    container_name: neo4j
+    environment:
+      NEO4J_AUTH: neo4j/password
+      NEO4J_PLUGINS: '["apoc","graph-data-science"]'
+      NEO4J_dbms_security_procedures_unrestricted: apoc.*,gds.*
+      NEO4J_dbms_security_procedures_allowlist: apoc.*,gds.*
+      NEO4J_apoc_import_file_enabled: "true"
+      NEO4J_server_directories_import: "/import"
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - ./neo4j/data:/data
+      - ./neo4j/import:/import
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -a bolt://neo4j:7687 -u neo4j -p password 'RETURN 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  # --- FastAPI App ---
+  app:
+    image: python:3.11-slim
+    container_name: app
+    working_dir: /app
+    volumes:
+      - ./app:/app
+      - ./neo4j/import:/neo4j_import
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/shop
+      NEO4J_URL: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: password
+    command: bash start.sh
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  
+
+  checks:
+    image: python:3.11-slim
+    depends_on:
+      - app
+      - postgres
+      - neo4j
+    working_dir: /work
+    volumes:
+      - .:/work
+    entrypoint: >
+      bash -c "apt-get update &&
+                apt-get install -y curl postgresql-client &&
+                pip install -r app/requirements.txt &&
+                bash scripts/check_containers.sh"
+
+
+
+volumes:
+  pg_data:
+
+
+
+
